@@ -1,0 +1,45 @@
+groups:
+  - name: parcelpath
+    rules:
+      - alert: ParcelPathUnavailable
+        expr: (sum(up{job="parcelpath"}) or vector(0)) == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: parcelpath
+        annotations:
+          summary: No ParcelPath target is responding
+          description: Inspect target discovery and API readiness before checking the service port and /metrics route.
+
+      - alert: ParcelPathOptimizerErrors
+        expr: |
+          (
+            sum(rate(parcelpath_http_requests_total{job="parcelpath",method="POST",route="/api/optimize",status=~"5.."}[5m]))
+            /
+            sum(rate(parcelpath_http_requests_total{job="parcelpath",method="POST",route="/api/optimize"}[5m]))
+          ) > 0.05
+          and
+          sum(increase(parcelpath_http_requests_total{job="parcelpath",method="POST",route="/api/optimize"}[5m])) >= 20
+        for: 2m
+        labels:
+          severity: warning
+          service: parcelpath
+        annotations:
+          summary: More than 5% of optimizer requests returned server errors
+          description: Inspect the optimizer status chart and recent API logs. Client validation errors are excluded from the numerator.
+
+      - alert: ParcelPathOptimizerSlow
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(parcelpath_http_request_duration_seconds_bucket{job="parcelpath",method="POST",route="/api/optimize"}[5m]))
+          ) > 0.5
+          and
+          sum(increase(parcelpath_http_request_duration_seconds_count{job="parcelpath",method="POST",route="/api/optimize"}[5m])) >= 20
+        for: 2m
+        labels:
+          severity: warning
+          service: parcelpath
+        annotations:
+          summary: Optimizer p95 latency exceeded 500 ms
+          description: Compare optimizer latency with stop counts and traffic. Check CPU saturation and the number of available replicas.

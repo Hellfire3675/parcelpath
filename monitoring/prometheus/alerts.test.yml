@@ -1,0 +1,139 @@
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+tests:
+  - name: All targets disappear from discovery
+    interval: 15s
+    input_series: []
+    alert_rule_test:
+      - alertname: ParcelPathUnavailable
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: parcelpath
+            exp_annotations:
+              summary: No ParcelPath target is responding
+              description: Inspect target discovery and API readiness before checking the service port and /metrics route.
+
+  - name: A failed scrape must persist for one minute and recovery clears the alert
+    interval: 15s
+    input_series:
+      - series: 'up{job="parcelpath",instance="a"}'
+        values: '0+0x4 1+0x3'
+    alert_rule_test:
+      - alertname: ParcelPathUnavailable
+        eval_time: 45s
+        exp_alerts: []
+      - alertname: ParcelPathUnavailable
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: parcelpath
+            exp_annotations:
+              summary: No ParcelPath target is responding
+              description: Inspect target discovery and API readiness before checking the service port and /metrics route.
+      - alertname: ParcelPathUnavailable
+        eval_time: 90s
+        exp_alerts: []
+
+  - name: One healthy replica is enough to keep serving
+    interval: 15s
+    input_series:
+      - series: 'up{job="parcelpath",instance="a"}'
+        values: '1+0x28'
+      - series: 'up{job="parcelpath",instance="b"}'
+        values: '0+0x28'
+    alert_rule_test:
+      - alertname: ParcelPathUnavailable
+        eval_time: 6m
+        exp_alerts: []
+
+  - name: Sustained server failures above five percent
+    interval: 15s
+    input_series:
+      - series: 'up{job="parcelpath",instance="a"}'
+        values: '1+0x28'
+      - series: 'parcelpath_http_requests_total{job="parcelpath",method="POST",route="/api/optimize",status="200"}'
+        values: '0+51x28'
+      - series: 'parcelpath_http_requests_total{job="parcelpath",method="POST",route="/api/optimize",status="500"}'
+        values: '0+9x28'
+    alert_rule_test:
+      - alertname: ParcelPathOptimizerErrors
+        eval_time: 2m
+        exp_alerts: []
+      - alertname: ParcelPathOptimizerErrors
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: parcelpath
+            exp_annotations:
+              summary: More than 5% of optimizer requests returned server errors
+              description: Inspect the optimizer status chart and recent API logs. Client validation errors are excluded from the numerator.
+
+  - name: Validation failures alone are not server errors
+    interval: 15s
+    input_series:
+      - series: 'up{job="parcelpath",instance="a"}'
+        values: '1+0x28'
+      - series: 'parcelpath_http_requests_total{job="parcelpath",method="POST",route="/api/optimize",status="422"}'
+        values: '0+10x28'
+      - series: 'parcelpath_http_requests_total{job="parcelpath",method="POST",route="/api/optimize",status="500"}'
+        values: '0+0x28'
+    alert_rule_test:
+      - alertname: ParcelPathOptimizerErrors
+        eval_time: 6m
+        exp_alerts: []
+
+  - name: Low volume suppresses ratio and latency alerts
+    interval: 15s
+    input_series:
+      - series: 'up{job="parcelpath",instance="a"}'
+        values: '1+0x28'
+      - series: 'parcelpath_http_requests_total{job="parcelpath",method="POST",route="/api/optimize",status="503"}'
+        values: '0+0x8 1+0x19'
+      - series: 'parcelpath_http_request_duration_seconds_bucket{job="parcelpath",method="POST",route="/api/optimize",le="0.5"}'
+        values: '0+0x28'
+      - series: 'parcelpath_http_request_duration_seconds_bucket{job="parcelpath",method="POST",route="/api/optimize",le="1.0"}'
+        values: '0+0x8 1+0x19'
+      - series: 'parcelpath_http_request_duration_seconds_bucket{job="parcelpath",method="POST",route="/api/optimize",le="+Inf"}'
+        values: '0+0x8 1+0x19'
+      - series: 'parcelpath_http_request_duration_seconds_count{job="parcelpath",method="POST",route="/api/optimize"}'
+        values: '0+0x8 1+0x19'
+    alert_rule_test:
+      - alertname: ParcelPathOptimizerErrors
+        eval_time: 6m
+        exp_alerts: []
+      - alertname: ParcelPathOptimizerSlow
+        eval_time: 6m
+        exp_alerts: []
+
+  - name: Slow optimizer requests trigger the tail latency alert
+    interval: 15s
+    input_series:
+      - series: 'up{job="parcelpath",instance="a"}'
+        values: '1+0x28'
+      - series: 'parcelpath_http_request_duration_seconds_bucket{job="parcelpath",method="POST",route="/api/optimize",le="0.5"}'
+        values: '0+10x28'
+      - series: 'parcelpath_http_request_duration_seconds_bucket{job="parcelpath",method="POST",route="/api/optimize",le="1.0"}'
+        values: '0+15x28'
+      - series: 'parcelpath_http_request_duration_seconds_bucket{job="parcelpath",method="POST",route="/api/optimize",le="+Inf"}'
+        values: '0+15x28'
+      - series: 'parcelpath_http_request_duration_seconds_count{job="parcelpath",method="POST",route="/api/optimize"}'
+        values: '0+15x28'
+    alert_rule_test:
+      - alertname: ParcelPathOptimizerSlow
+        eval_time: 2m
+        exp_alerts: []
+      - alertname: ParcelPathOptimizerSlow
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: parcelpath
+            exp_annotations:
+              summary: Optimizer p95 latency exceeded 500 ms
+              description: Compare optimizer latency with stop counts and traffic. Check CPU saturation and the number of available replicas.
