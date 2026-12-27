@@ -1,0 +1,105 @@
+name: ParcelPath delivery
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Test routing, validation and instrumentation
+        working-directory: app
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pytest -q
+      - name: Validate monitoring configs and evaluate alert scenarios
+        run: |
+          docker compose config --quiet
+          promtool() {
+            docker run --rm --entrypoint /bin/promtool -w /etc/prometheus \
+              -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" \
+              prom/prometheus:v3.13.7@sha256:51c6c8c4b7866c76507995b1a16559e32ea8e96a75f77aba60d681ff40a973b9 "$@"
+          }
+          promtool check config prometheus.yml prometheus-k8s.yml
+          promtool test rules alerts.test.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Deploy Docker Compose stack
+        run: docker compose up --build -d --wait --wait-timeout 90
+      - name: Verify Docker API and monitoring
+        run: |
+          python scripts/verify.py 1
+          docker compose down
+      - name: Install checksum-verified kind
+        run: |
+          curl -fsSL --retry 3 https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 -o "$RUNNER_TEMP/kind"
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  $RUNNER_TEMP/kind" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kind"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Roll out the tested image and telemetry on Kubernetes
+        run: bash scripts/kind.sh "$GITHUB_SHA"
+      - name: Verify both replicas, dashboard and browser flows
+        run: |
+          python -m pip install playwright==1.55.0
+          python scripts/preview.py
+          kubectl -n parcelpath port-forward svc/parcelpath 8000:8000 > /tmp/app.log 2>&1 &
+          kubectl -n parcelpath port-forward svc/prometheus 9090:9090 > /tmp/prom.log 2>&1 &
+          kubectl -n parcelpath port-forward svc/grafana 3000:3000 > /tmp/grafana.log 2>&1 &
+          python scripts/verify.py 2
+          python scripts/browser_check.py
+      - name: Diagnose a failed rollout
+        if: failure()
+        run: |
+          docker compose logs --tail 40 || true
+          kubectl -n parcelpath get pods,svc || true
+          kubectl -n parcelpath get events --sort-by=.lastTimestamp | tail -25 || true
+          for app in parcelpath prometheus grafana; do
+            kubectl -n parcelpath logs "deployment/$app" --tail=30 || true
+          done
+      - name: Remove disposable environments
+        if: always()
+        run: |
+          docker compose down -v
+          kind delete cluster --name parcelpath
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: dist
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency: parcelpath-pages
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
