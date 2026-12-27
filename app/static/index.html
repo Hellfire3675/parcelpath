@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6f6">
+  <title>ParcelPath · Delivery route planner</title>
+  <link rel="icon" href="/static/mark.svg">
+  <link rel="stylesheet" href="/static/parcel.css">
+  <script type="module" src="/static/parcel.js"></script>
+</head>
+<body>
+  <svg class="icons" aria-hidden="true">
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 15-1 6 6-1L21 8l-5-5zM13 6l5 5"/></symbol>
+    <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 6H17a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h9.5"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10H3zM9 20v-7h6v7"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15m6-12v15"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M7 5h12v12"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
+  </svg>
+  <header><div class="wrap row">
+    <a class="brand" href="./"><img src="/static/mark.svg" alt="" width="36" height="36">ParcelPath</a>
+    <nav>
+      <button id="help" class="link" type="button"><svg><use href="#i-info"/></svg>How it works</button>
+      <a href="/docs" id="docs">API docs <svg><use href="#i-arrow"/></svg></a>
+      <span id="mode">Connecting</span>
+    </nav>
+  </div></header>
+  <main id="planner" data-state="loading" class="wrap">
+    <div class="intro row">
+      <div><h1>Route planner</h1><p>Find the shortest round trip for your deliveries.</p></div>
+      <div class="actions">
+        <button id="export" disabled><svg><use href="#i-download"/></svg>Export route</button>
+        <button id="optimize" class="primary" disabled><svg><use href="#i-route"/></svg><span id="run-label">Optimize route</span></button>
+      </div>
+    </div>
+    <noscript>Enable JavaScript to edit stops and plan routes.</noscript>
+    <div id="notice" role="status" hidden></div>
+    <div class="workspace">
+      <section class="panel stops-panel">
+        <div class="row heading">
+          <h2>Stops <small id="count"></small></h2><button class="link" id="clear">Clear</button>
+        </div>
+        <label class="preset">
+          <svg><use href="#i-map"/></svg>
+          <select id="cities" aria-label="Choose a sample or start a custom route">
+            <option value="london">Central London</option>
+            <option value="paris">Paris</option>
+            <option value="manhattan">Midtown Manhattan</option>
+            <option value="custom">Custom route</option>
+          </select>
+        </label>
+        <ol id="stops"></ol>
+        <p id="empty-list" hidden>Start with the depot, then add at least two delivery stops.</p>
+        <button id="add-stop"><svg><use href="#i-add"/></svg>Add stop</button>
+      </section>
+      <section class="panel trip" aria-label="Round trip comparison">
+        <div class="summary" aria-live="polite">
+          <div><p>Original distance</p><strong id="original-distance">—</strong></div>
+          <div><p>Optimized distance</p><strong id="route-distance">—</strong></div>
+          <div><p>Distance saved</p><strong id="saved-distance">—</strong> <span id="route-savings" hidden></span></div>
+        </div>
+        <div id="viewport">
+          <svg id="map" role="group" aria-label="Projected route diagram. Select a numbered stop to edit its address."></svg>
+          <div class="tabs" role="group" aria-label="View route order">
+            <button id="before" aria-pressed="false">Original</button>
+            <button id="after" aria-pressed="true">Optimized</button>
+          </div>
+          <span class="north" aria-hidden="true">N</span>
+          <div id="no-map" hidden>Choose a sample route or add a depot to begin.</div>
+          <div class="zoom">
+            <button id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+            <button id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+            <button id="fit" aria-label="Fit route" title="Fit route"><svg><use href="#i-fit"/></svg></button>
+          </div>
+          <div class="key"><span>Depot</span><span>Delivery</span></div>
+        </div>
+        <div class="caption row">
+          <span id="legs"></span>
+          <span>Direct distances · No road routing</span>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="editor">
+    <form id="stop-form">
+      <div class="row"><h2 id="edit-title">Edit stop</h2><button type="button" class="close link" aria-label="Close editor">×</button></div>
+      <label>Location name<input id="stop-name" maxlength="80" placeholder="Parcel depot" autocomplete="off" required></label>
+      <div class="coords">
+        <label>Latitude<input type="number" id="stop-lat" step="any" min="-90" max="90" placeholder="51.5117" required></label>
+        <label>Longitude<input type="number" id="stop-lon" step="any" min="-180" max="180" placeholder="-0.1245" required></label>
+      </div>
+      <label>Original position<select id="position"></select></label>
+      <p class="hint">Use decimal degrees. The first stop is the depot for both departure and return.</p>
+      <div class="row dialog-actions">
+        <button id="remove-stop" type="button" class="danger link">Remove</button>
+        <button type="button" class="close">Cancel</button>
+        <button id="save-stop" class="primary">Save stop</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="about">
+    <div class="row"><h2>How it works</h2><button class="close link" aria-label="Close help">×</button></div>
+    <p>Choose a sample or clear the list and enter 3 to 12 stops. Select a row or map marker to rename a location, edit coordinates or change its original position. Putting a stop first makes it the depot.</p>
+    <p>Optimize route uses the Held–Karp algorithm to find the shortest round trip through all the stops. The original trip follows your input order. Both return to the depot.</p>
+    <p>Distances are great-circle estimates. The geographic sketch shows approximate positions. It ignores roads, traffic, waterways and turn restrictions. Use a navigation service before driving.</p>
+    <p id="privacy"></p>
+    <p>Export route saves the optimized itinerary as a text file. Reloading the page resets your stops.</p>
+  </dialog>
+</body>
+</html>
